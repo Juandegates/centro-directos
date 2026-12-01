@@ -25,7 +25,7 @@ try {
   Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $Carpeta 'detener.flag')
   Paso 'Copiando archivos nuevos (tus claves y datos no se tocan)…'
   robocopy $src.FullName $Carpeta /E /R:3 /W:2 /NFL /NDL /NJH /NJS /NP `
-    /XF claves.txt tokens.json google-tokens.json kick-tokens.json meta-tokens.json publicacion.json publicos.json centro.pid detener.flag ajustes.json memoria.json conocidos.json bandeja.json config.json estadisticas.json busquedas.json `
+    /XF claves.txt tokens.json google-tokens.json kick-tokens.json meta-tokens.json publicacion.json promociones.json buffer-pausa.json publicos.json centro.pid detener.flag ajustes.json memoria.json conocidos.json bandeja.json config.json estadisticas.json busquedas.json `
     /XD candidatos logs grabacion clips piezas | Out-Null
   if ($LASTEXITCODE -ge 8) { throw "No se pudieron copiar los archivos (robocopy $LASTEXITCODE)" }
   try { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction Stop } catch { } # si no se puede borrar la carpeta temporal, no importa

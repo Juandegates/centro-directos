@@ -22,7 +22,25 @@ const valor = (k) => {
 const BUFFER = 'https://api.buffer.com';
 export const bufferConfigurado = () => Boolean(valor('BUFFER_API_KEY'));
 
+// Límite de uso de Buffer (plan gratis: 150 consultas en 15 min, 600 al día y ~1,000 por red al mes).
+// Si Buffer dice "Too many requests", se pausa TODO lo de Buffer hasta la hora que Buffer indica (Retry-After):
+// consultar durante la pausa no sirve de nada. La pausa se guarda por si el Centro se reinicia.
+const ARCHIVO_PAUSA = new URL('./buffer-pausa.json', import.meta.url);
+let pausaBuffer = 0;
+try { pausaBuffer = existsSync(ARCHIVO_PAUSA) ? Number(JSON.parse(readFileSync(ARCHIVO_PAUSA, 'utf8')).hasta) || 0 : 0; } catch { pausaBuffer = 0; }
+export const bufferPausado = () => (pausaBuffer > Date.now() ? pausaBuffer : 0);
+export const LIMITE_BUFFER = /Too many requests|RATE_LIMIT_EXCEEDED|Buffer en pausa/i;
+function pausarBuffer(segundos) {
+  // Sin Retry-After se espera 1 hora y se vuelve a probar con una sola consulta.
+  const s = Number(segundos) > 0 ? Number(segundos) : 3600;
+  pausaBuffer = Date.now() + s * 1000 + 60_000;
+  try { writeFileSync(ARCHIVO_PAUSA, JSON.stringify({ hasta: pausaBuffer, desde: new Date().toISOString() }, null, 2)); } catch { /* no es grave */ }
+  log(`⏸️ Buffer llegó a su límite de uso: pauso todo lo de Buffer hasta ${new Date(pausaBuffer).toLocaleString('es-MX', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, { nivel: 'aviso' });
+}
+
 async function gql(query, variables = {}) {
+  const pausa = bufferPausado();
+  if (pausa) throw new Error(`Buffer en pausa por su límite de uso hasta ${new Date(pausa).toLocaleString('es-MX', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`);
   const res = await fetch(BUFFER, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${valor('BUFFER_API_KEY')}` },
@@ -30,6 +48,10 @@ async function gql(query, variables = {}) {
     signal: AbortSignal.timeout(30_000),
   });
   const texto = await res.text();
+  if (res.status === 429 || /Too many requests|RATE_LIMIT_EXCEEDED/i.test(texto)) {
+    pausarBuffer(res.headers.get('retry-after'));
+    throw new Error(`Buffer: Too many requests (límite de uso de Buffer; retry-after ${res.headers.get('retry-after') ?? '?'} s)`);
+  }
   let d;
   try { d = JSON.parse(texto); } catch { throw new Error(`Buffer respondió ${res.status}: ${texto.slice(0, 200)}`); }
   // Buffer puede devolver datos Y avisos a la vez (por ejemplo, el post sí se creó pero un campo falló).
@@ -42,7 +64,7 @@ async function gql(query, variables = {}) {
 
 let bufferCache = { hora: 0, org: null, canales: [] };
 export async function canalesBuffer(forzar = false) {
-  if (!forzar && Date.now() - bufferCache.hora < 30 * 60_000 && bufferCache.org) return bufferCache;
+  if (!forzar && Date.now() - bufferCache.hora < 24 * 3600_000 && bufferCache.org) return bufferCache; // Buffer pide refrescarlas 1 vez al día
   const a = await gql('query { account { organizations { id name } } }');
   const org = a.account?.organizations?.[0]?.id;
   if (!org) throw new Error('Buffer: tu cuenta no tiene organización');
@@ -77,6 +99,32 @@ async function publicarBuffer(servicio, { url, texto, titulo }, config) {
   return { id: r.post.id, canal: canal.id, estado: r.post.status, url: r.post.externalLink ?? null };
 }
 
+// X cuenta cada enlace como 23 caracteres. Si el texto no cabe en 280, se quitan hashtags del final y,
+// si aún no cabe, se recorta el texto (el enlace nunca se corta).
+const largoX = (t) => String(t).replace(/https?:\/\/\S+/g, 'x'.repeat(23)).length;
+export function textoParaX(t) {
+  let x = String(t ?? '').trim();
+  const enlaces = x.match(/https?:\/\/\S+/g) ?? [];
+  while (largoX(x) > 280 && /\s#\S+\s*$/.test(x.replace(/\s*https?:\/\/\S+\s*$/, ''))) {
+    const fin = x.match(/(\s*https?:\/\/\S+\s*)$/)?.[1] ?? '';
+    x = x.slice(0, x.length - fin.length).replace(/\s#\S+\s*$/, '') + fin;
+  }
+  if (largoX(x) <= 280) return x;
+  const sinEnlaces = x.replace(/\s*https?:\/\/\S+/g, '').trim();
+  const espacio = 280 - enlaces.reduce((a) => a + 24, 0);
+  return `${sinEnlaces.slice(0, Math.max(0, espacio - 1)).replace(/\s+\S*$/, '')}…${enlaces.map((e) => ' ' + e).join('')}`.trim();
+}
+const textoX = (item) => textoParaX(item.textoX ?? item.titulo);
+
+// Texto de cada red: los videos normales usan el de TikTok para todas (más la línea del horario);
+// las promociones pueden traer uno propio por red (por ejemplo, con el enlace directo en YouTube y X).
+export function textoDe(destino, item, config) {
+  if (destino === 'x') return textoX(item);
+  const propio = { tiktok: item.textoTikTok, youtube: item.textoYoutube, facebook: item.textoFacebook, instagram: item.textoInstagram }[destino];
+  const t = propio ?? item.textoTikTok ?? item.titulo ?? '';
+  return item.sinHorario ? String(t).trim() : conHorario(t, config);
+}
+
 // ¿Ya hay en Buffer un post igual (mismo canal, mismo texto, de las últimas 12 h) que no haya fallado?
 // Se revisa antes de crear cada post: si un intento anterior sí llegó a Buffer (aunque la respuesta se perdió
 // por un corte de internet), se usa ese en lugar de crear otro. Así un video nunca sale dos veces.
@@ -87,8 +135,7 @@ export async function buscarPostBuffer(destino, item, config) {
   const canal = canalDe(SERVICIO_DE[destino], config);
   if (!canal) return null;
   // Mismo texto que se manda (con la línea del horario al final), y se acepta también sin ella (posts de antes).
-  const sinLinea = String(item.textoTikTok ?? item.titulo ?? '').trim();
-  const textos = destino === 'x' ? [String(item.textoX ?? item.titulo).slice(0, 280).trim()] : [conHorario(sinLinea, config), sinLinea];
+  const textos = [textoDe(destino, item, config), String(item.textoTikTok ?? item.titulo ?? '').trim()];
   const d = await gql('query B($input: PostsInput!) { posts(first: 25, input: $input) { edges { node { id text status createdAt } } } }',
     { input: { organizationId: bufferCache.org, filter: { channelIds: [canal.id] } } });
   const nodos = d.posts?.edges?.map((e) => e.node).filter(Boolean) ?? [];
@@ -126,7 +173,7 @@ export const xPorBuffer = () => bufferConfigurado() && bufferCache.canales.some(
 // Post de solo texto en X (por ejemplo, "ya estoy en vivo").
 export async function postTextoX(texto, config) {
   await canalesBuffer();
-  return publicarBuffer('twitter', { url: null, texto: String(texto).slice(0, 280) }, config);
+  return publicarBuffer('twitter', { url: null, texto: textoParaX(texto) }, config);
 }
 
 // ---------------- Meta (Facebook e Instagram) ----------------
@@ -306,13 +353,13 @@ export async function publicarEn(destino, item, { config, carpetaClips }) {
   const archivo = destino === 'facebook' ? await versionFacebook(config, vertical) : vertical;
   const url = destino === 'facebook' ? null : enlacePublico(archivo, 72);
   // Al final de la descripción: tu horario de directos, para que quien vea el video sepa cuándo encontrarte en vivo.
-  const texto = conHorario(item.textoTikTok ?? item.titulo ?? '', config);
+  const texto = textoDe(destino, item, config);
   if (destino === 'tiktok') return { ...(await publicarBuffer('tiktok', { url, texto }, config)), pendiente: true };
   if (destino === 'youtube') return { ...(await publicarBuffer('youtube', { url, texto, titulo: item.tituloShorts ?? item.titulo }, config)), pendiente: true };
   if (destino === 'facebook') return reelFacebook({ archivo, texto });
   if (destino === 'instagram') return reelInstagram({ url, texto, archivo });
-  if (destino === 'x' && xPorBuffer()) return { ...(await publicarBuffer('twitter', { url, texto: String(item.textoX ?? item.titulo).slice(0, 280) }, config)), pendiente: true };
-  if (destino === 'x') return postX({ url, texto: item.textoX ?? item.titulo }, config);
+  if (destino === 'x' && xPorBuffer()) return { ...(await publicarBuffer('twitter', { url, texto }, config)), pendiente: true };
+  if (destino === 'x') return postX({ url, texto }, config);
   throw new Error('Destino desconocido: ' + destino);
 }
 

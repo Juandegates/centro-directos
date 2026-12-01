@@ -20,3 +20,5 @@ centro.pid
 candidatos/
 logs/
 detener.flag
+promociones.json
+buffer-pausa.json

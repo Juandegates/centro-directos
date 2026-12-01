@@ -6,9 +6,13 @@
 // v5.8 — PLAN DIARIO (predeterminado): lo de los directos de HOY se prepara y se guarda; mañana a las 7 am Claude
 //   compara todo lo del día y elige los 3 mejores, que salen a horas fijas (1, 6 y 9 pm). Si ayer no hubo directo,
 //   salen del historial. Máximo 3 al día; en YouTube solo los 2 mejores (su límite).
+// v5.9.1 — PROMOCIONES (promociones.json): videos con fecha y hora fija que cuentan para el máximo del día.
+//   Buffer: si llega a su límite de uso, todo lo de Buffer se pausa hasta que Buffer diga (sin gastar intentos).
 import { readFileSync, writeFileSync } from 'node:fs';
-import { lista as bandeja, actualizar, CARPETA_CLIPS } from './bandeja.js';
-import { publicarEn, confirmar, destinosListos, NOMBRES, xPorBuffer, canalesBuffer, bufferConfigurado, esDeBuffer, buscarPostBuffer } from './publicar.js';
+import { join } from 'node:path';
+import { lista as bandeja, actualizar, agregar, CARPETA_CLIPS } from './bandeja.js';
+import { publicarEn, confirmar, destinosListos, NOMBRES, DESTINOS, xPorBuffer, canalesBuffer, bufferConfigurado, esDeBuffer, buscarPostBuffer, bufferPausado, LIMITE_BUFFER } from './publicar.js';
+import { leerPromociones, cuandoDe, redesDe, centroDe, idItem, bajarVideo, itemDe } from './promociones.js';
 import { log, marcar, verPartes } from './estado.js';
 
 const ARCHIVO = new URL('./publicacion.json', import.meta.url);
@@ -53,7 +57,7 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
   // Recorre los videos que todavía no salen y caen en el silencio, manteniendo la separación entre ellos.
   function reacomodarSilencio() {
     const sep = cfg().horasEntre * HORA;
-    const sinEmpezar = (e) => Object.values(e.destinos).every((d) => d.estado === 'pendiente' && !d.intentos) && !e.manual;
+    const sinEmpezar = (e) => Object.values(e.destinos).every((d) => d.estado === 'pendiente' && !d.intentos) && !e.manual && !e.promo;
     let anterior = 0;
     let cambio = false;
     for (const e of [...s.cola].sort((a, b) => a.cuando - b.cuando)) {
@@ -107,10 +111,10 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
   }
 
   // ---------- cola de publicaciones ----------
-  function encolar(item, cuando, { conX = false, saltar = [] } = {}) {
+  function encolar(item, cuando, { conX = false, saltar = [], extra = {} } = {}) {
     const listos = destinosListos(leerConfig()).filter((d) => (d !== 'x' || conX) && !saltar.includes(d));
-    if (!listos.length) return false;
-    s.cola.push({ itemId: item.id, titulo: item.titulo, cuando, ...(item.manual ? { manual: true } : {}), destinos: Object.fromEntries(listos.map((d) => [d, { estado: 'pendiente', intentos: 0 }])) });
+    if (!listos.length && !extra.promo) return false;
+    s.cola.push({ itemId: item.id, titulo: item.titulo, cuando, ...(item.manual ? { manual: true } : {}), ...extra, destinos: Object.fromEntries(listos.map((d) => [d, { estado: 'pendiente', intentos: 0 }])) });
     actualizar(item.id, { programado: new Date(cuando).toISOString(), auto: item.auto ?? true });
     guardar();
     return true;
@@ -180,6 +184,67 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
     }
   }
 
+  // ¿Esta publicación sale (o salió) en YouTube? (las promociones cuentan aunque vayan por fuera del Centro)
+  const vaAYoutube = (e) => (e.redes ?? []).includes('youtube') || (e.destinos.youtube && e.destinos.youtube.estado !== 'cancelado');
+  const sinEmpezarPlan = (e) => !e.manual && !e.promo && Object.values(e.destinos).every((d) => d.estado === 'pendiente' && !d.intentos);
+
+  // ---------- Promociones programadas (promociones.json) ----------
+  // Hasta 3 días antes se baja el video y se pone en la fila a su hora. Si ese día ya hay 3 videos del plan,
+  // el plan le cede su lugar (el más cercano a esa hora); si YouTube ya tiene sus 2, el plan deja YouTube.
+  function hacerLugar(cuando, redes, titulo) {
+    const c = cfg();
+    const dia = diaDe(cuando);
+    const delDia = () => s.cola.filter((e) => !e.manual && diaDe(e.cuando) === dia);
+    while (delDia().length + 1 > c.videosPorDia) {
+      const cede = delDia().filter(sinEmpezarPlan).sort((a, b) => Math.abs(a.cuando - cuando) - Math.abs(b.cuando - cuando))[0];
+      if (!cede) break;
+      s.cola = s.cola.filter((e) => e !== cede);
+      actualizar(cede.itemId, { programado: null });
+      log(`📅 "${cede.titulo}" (${horaCorta(cede.cuando)}) cede su lugar a la promoción "${titulo}" (máximo ${c.videosPorDia} al día)`);
+    }
+    if (redes.includes('youtube')) {
+      while (delDia().filter(vaAYoutube).length + 1 > c.youtubePorDia) {
+        const sinYt = delDia().filter((e) => sinEmpezarPlan(e) && e.destinos.youtube).sort((a, b) => b.cuando - a.cuando)[0];
+        if (!sinYt) break;
+        delete sinYt.destinos.youtube;
+        log(`📅 "${sinYt.titulo}" ya no va a YouTube ese día: la promoción "${titulo}" usa ese lugar`);
+      }
+    }
+  }
+
+  const fallasPromo = {};
+  async function revisarPromociones() {
+    s.promos ??= {};
+    for (const p of leerPromociones()) {
+      if (s.promos[p.id]) continue;
+      const cuando = cuandoDe(p);
+      if (!cuando || cuando > Date.now() + 72 * HORA) continue;
+      if (cuando < Date.now() - 3 * HORA) {
+        s.promos[p.id] = { omitida: new Date().toISOString() }; guardar();
+        log(`⏭️ La promoción "${p.titulo ?? p.id}" ya pasó de su hora (${new Date(cuando).toLocaleString('es-MX')}); no la publico tarde`, { nivel: 'aviso' });
+        continue;
+      }
+      if (Date.now() - (fallasPromo[p.id] ?? 0) < 15 * 60_000) continue;
+      const id = idItem(p);
+      try {
+        await bajarVideo(p.video, join(CARPETA_CLIPS, id, 'vertical.mp4'));
+      } catch (e) {
+        fallasPromo[p.id] = Date.now();
+        log(`⚠️ Promoción "${p.titulo ?? p.id}": ${e.message}; lo intento de nuevo en 15 min`, { nivel: 'aviso' });
+        continue;
+      }
+      const item = bandeja().find((x) => x.id === id) ?? agregar(itemDe(p, `${id}/vertical.mp4`));
+      const redes = redesDe(p);
+      const centro = centroDe(p);
+      hacerLugar(cuando, redes, item.titulo);
+      encolar(item, cuando, { conX: centro.includes('x'), saltar: DESTINOS.filter((d) => !centro.includes(d)), extra: { promo: p.id, redes } });
+      s.promos[p.id] = { encolado: new Date().toISOString(), item: id };
+      guardar();
+      const fuera = redes.filter((r) => !centro.includes(r));
+      log(`📣 Promoción "${item.titulo}" lista para el ${new Date(cuando).toLocaleString('es-MX', { weekday: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}: ${centro.map((d) => NOMBRES[d]).join(', ') || '—'}${fuera.length ? ` (por fuera: ${fuera.map((d) => NOMBRES[d]).join(', ')})` : ''}`);
+    }
+  }
+
   // ---------- Plan diario (7 am): los 3 mejores del día anterior, a horas fijas ----------
   async function planDelDia() {
     const c = cfg();
@@ -209,11 +274,14 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
     guardar();
     if (!elegidos.length) { log('📅 Plan del día: no hay videos buenos para hoy'); return; }
     // Horarios: los fijos que todavía no pasan (si el plan corre tarde, salen menos ese día; si ya pasaron todos, uno en 5 min).
-    let horas = c.horarios.map(aHoraDeHoy).filter((t) => t > Date.now() + 5 * 60_000);
+    // Las horas que ya ocupa otra cosa (por ejemplo, una promoción a las 6 pm) se saltan.
+    const deHoy = s.cola.filter((e) => !e.manual && e.cuando >= aHoraDeHoy('00:00') && e.cuando <= finHoy);
+    let horas = c.horarios.map(aHoraDeHoy).filter((t) => t > Date.now() + 5 * 60_000 && !deHoy.some((e) => Math.abs(e.cuando - t) < HORA));
     if (!horas.length && Date.now() < aHoraDeHoy('22:00')) horas = [Date.now() + 5 * 60_000];
+    const ytYa = deHoy.filter(vaAYoutube).length;
     const programados = [];
     elegidos.slice(0, horas.length).forEach((v, i) => {
-      const saltar = i >= c.youtubePorDia ? ['youtube'] : []; // YouTube: solo los mejores (su límite diario)
+      const saltar = i >= c.youtubePorDia - ytYa ? ['youtube'] : []; // YouTube: solo los mejores (su límite diario)
       if (encolar({ ...v, plan: true }, horas[i], { conX: xPorBuffer() || (i === 0 && usarX()), saltar })) programados.push(`${horaCorta(horas[i])} · ${v.titulo}${saltar.length ? ' (sin YouTube)' : ''}`);
     });
     if (programados.length) avisar('📅 Videos de hoy', `${programados.join('\n')}\nSon los mejores ${origen}.`, { abrir: `${urlApp()}#publicar`, etiquetas: ['calendar'], clave: 'plan-' + hoy() });
@@ -266,7 +334,7 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
       for (const [destino, d] of Object.entries(e.destinos)) {
         if (d.recuperado) continue; // se recupera una sola vez (si vuelve a fallar, ya no es por la red)
         const porRed = RED.test(d.error ?? '') || LIMITE_YT.test(d.error ?? '') || /Sin internet|No pude comprobar en Buffer|Tardó demasiado|Buffer tardó|Media upload has failed/i.test(d.error ?? '');
-        if (d.estado === 'error' && porRed) { Object.assign(d, { estado: 'pendiente', intentos: 0, siguiente: 0 }); d.recuperado = true; tocado = true; }
+        if (d.estado === 'error' && porRed && !LIMITE_BUFFER.test(d.error ?? '')) { Object.assign(d, { estado: 'pendiente', intentos: 0, siguiente: 0 }); d.recuperado = true; tocado = true; }
         // Buffer: si quedó "dudoso" y tiene su número de post, se vuelve a confirmar (no se reenvía).
         else if (d.estado === 'dudoso' && d.info?.id && d.info?.canal) { Object.assign(d, { estado: 'enviado', confirmado: false, hora: Date.now() - 9 * 60_000 }); d.recuperado = true; tocado = true; }
         else if (d.estado === 'dudoso' && esDeBuffer(destino) && /Tardó demasiado/i.test(d.error ?? '')) { Object.assign(d, { estado: 'pendiente', intentos: 1, siguiente: 0 }); d.recuperado = true; tocado = true; }
@@ -284,7 +352,7 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
     const sep = cfg().horasEntre * HORA;
     const ahora = Date.now();
     const atrasados = s.cola
-      .filter((e) => e.cuando <= ahora && !e.manual && Object.values(e.destinos).every((d) => d.estado === 'pendiente'))
+      .filter((e) => e.cuando <= ahora && !e.manual && !e.promo && Object.values(e.destinos).every((d) => d.estado === 'pendiente'))
       .sort((a, b) => a.cuando - b.cuando);
     if (atrasados.length < 2) return;
     let t = ahora;
@@ -297,6 +365,14 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
     guardar();
   }
 
+  // Un solo aviso al celular por cada pausa de Buffer.
+  function avisoPausaBuffer() {
+    const hasta = bufferPausado();
+    if (!hasta || s.avisoPausa === hasta) return;
+    s.avisoPausa = hasta;
+    avisar('⏸️ Buffer en pausa', `Buffer llegó a su límite de uso del plan gratis. TikTok, YouTube Shorts y X por Buffer se reanudan el ${new Date(hasta).toLocaleString('es-MX', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}. Facebook e Instagram siguen normal.`, { clave: 'buffer-pausa-' + hasta });
+  }
+
   async function publicarPendientes() {
     const config = leerConfig();
     if (sinInternet()) return; // sin red no se gasta ningún intento
@@ -307,26 +383,53 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
       if (e.cuando > Date.now()) continue;
       const item = bandeja().find((x) => x.id === e.itemId);
       if (!item) { for (const d of Object.values(e.destinos)) if (d.estado === 'pendiente') d.estado = 'cancelado'; e.avisado = true; continue; }
+      const promo = e.promo ? leerPromociones().find((x) => x.id === e.promo) : null;
       for (const [destino, d] of Object.entries(e.destinos)) {
+        // Promoción: si esa red se quitó de "centro" (porque se publicó por fuera), el Centro ya no la manda.
+        if (e.promo && d.estado === 'pendiente' && !d.intentos && (!promo || !centroDe(promo).includes(destino))) {
+          d.estado = 'cancelado'; d.error = 'Se publica por fuera del Centro'; guardar(); continue;
+        }
+        // Una promoción tiene fecha (por ejemplo "hoy llegaron niveles nuevos"): si la PC estuvo apagada y ya pasaron
+        // más de 3 h de su hora, ya no sale.
+        if (e.promo && d.estado === 'pendiente' && !d.intentos && Date.now() - e.cuando > 3 * HORA) {
+          d.estado = 'cancelado'; d.error = 'Se pasó su hora (la PC estuvo apagada)';
+          log(`⏭️ ${NOMBRES[destino]}: la promoción "${e.titulo}" ya pasó de su hora; no la publico tarde`, { nivel: 'aviso' }); guardar(); continue;
+        }
         if (d.estado === 'enviado' && Date.now() - d.hora > 8 * 60_000 && !d.confirmado) {
-          // Buffer: ¿ya salió de verdad?
+          // Buffer: ¿ya salió de verdad? Se pregunta cada 15 min (no cada minuto: cada consulta gasta del límite de Buffer).
+          if (bufferPausado() || Date.now() - (d.revisado ?? 0) < 15 * 60_000) continue;
+          d.revisado = Date.now();
           const r = await confirmar(destino, d.info).catch(() => ({ estado: 'desconocido' }));
           if (r.estado === 'sent') { d.estado = 'ok'; d.url = r.url ?? d.url; d.confirmado = true; actualizar(item.id, { publicado: { [destino]: d.url || true } }); }
           // Buffer avisa que la subida "tardó" y que quizá sí salió: no se reenvía (para no duplicarlo).
           else if (r.estado === 'error' && /timed out|may have published|tardó/i.test(r.error ?? '')) { d.estado = 'dudoso'; d.confirmado = true; d.error = 'YouTube tardó en confirmar; puede que sí haya salido (no lo reenvío para no duplicarlo)'; log(`❔ ${NOMBRES[destino]}: "${item.titulo}" quizá sí salió (Buffer no recibió confirmación); no lo reenvío`, { nivel: 'aviso' }); }
           else if (r.estado === 'error' && LIMITE_YT.test(r.error ?? '')) { d.estado = 'pendiente'; d.info = null; esperarTurnoYoutube(e, d, item); }
           else if (r.estado === 'error') { d.estado = 'pendiente'; d.intentos++; d.error = r.error; d.siguiente = Date.now() + 20 * 60_000; log(`⚠️ ${NOMBRES[destino]} rechazó "${item.titulo}": ${r.error}`, { nivel: 'aviso' }); }
-          else if (Date.now() - d.hora > 2 * HORA && !sinInternet()) { d.confirmado = true; d.estado = 'dudoso'; log(`❔ No pude confirmar si "${item.titulo}" salió en ${NOMBRES[destino]}; revísalo en la app de ${NOMBRES[destino]}`, { nivel: 'aviso' }); }
+          else if (Date.now() - d.hora > 3 * HORA && !sinInternet() && !bufferPausado()) { d.confirmado = true; d.estado = 'dudoso'; log(`❔ No pude confirmar si "${item.titulo}" salió en ${NOMBRES[destino]}; revísalo en la app de ${NOMBRES[destino]}`, { nivel: 'aviso' }); }
           continue;
         }
         if (d.estado !== 'pendiente' || (d.siguiente ?? 0) > Date.now()) continue;
         if (destino === 'youtube' && turnoYoutube() !== null) { esperarTurnoYoutube(e, d, item); continue; }
         if (d.intentos >= 3) { d.estado = 'error'; continue; }
+        // Buffer en pausa por su límite de uso: se espera sin gastar intentos. Si la pausa pasa de 12 h después
+        // de la hora del video, en esa red ya no sale (sería un video viejo que rompe el máximo del día).
+        if ((destino === 'tiktok' || destino === 'youtube' || esDeBuffer(destino)) && bufferPausado()) {
+          if (bufferPausado() - e.cuando > 12 * HORA) {
+            d.estado = 'cancelado'; d.error = 'Buffer en pausa por su límite de uso; salió en las demás redes';
+            log(`⏭️ ${NOMBRES[destino]}: "${item.titulo}" se queda fuera (Buffer en pausa por su límite de uso)`);
+          } else {
+            d.siguiente = bufferPausado(); d.error = `Buffer en pausa por su límite de uso hasta ${new Date(d.siguiente).toLocaleString('es-MX', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
+          }
+          avisoPausaBuffer();
+          guardar(); continue;
+        }
         // Antes de crear un post en Buffer: ¿ya existe uno igual? (un intento anterior que sí llegó)
+        // Solo se revisa si ya hubo un intento: en el primero no hace falta (y cada consulta gasta del límite de Buffer).
         const yaIntentado = d.intentos > 0 || s.cola.some((o) => o !== e && o.itemId === e.itemId && o.destinos[destino]);
-        if (esDeBuffer(destino)) {
+        if (esDeBuffer(destino) && yaIntentado) {
           let previo = null;
           try { previo = await buscarPostBuffer(destino, item, config); } catch (err) {
+            if (LIMITE_BUFFER.test(err.message)) { d.siguiente = bufferPausado() || Date.now() + HORA; d.error = err.message; guardar(); continue; }
             if (esDeRed(err)) { d.error = 'Sin internet; se publica cuando vuelva'; d.siguiente = Date.now() + 5 * 60_000; guardar(); continue; }
             if (yaIntentado) { // no se puede comprobar: mejor no arriesgar a duplicarlo; se vuelve a revisar en 20 min
               d.intentos++; d.error = 'No pude comprobar en Buffer si ya salió: ' + err.message; d.siguiente = Date.now() + 20 * 60_000;
@@ -351,6 +454,8 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
           marcar('publicar', 'ok', `Último: ${NOMBRES[destino]} · ${item.titulo}`);
         } catch (err) {
           if (destino === 'youtube' && LIMITE_YT.test(err.message)) { esperarTurnoYoutube(e, d, item); continue; }
+          // Límite de uso de Buffer: no es culpa del video; no gasta intento (Buffer no lo recibió).
+          if (LIMITE_BUFFER.test(err.message)) { d.siguiente = bufferPausado() || Date.now() + HORA; d.error = err.message; avisoPausaBuffer(); guardar(); continue; }
           // Sin internet: no cuenta como intento; se vuelve a probar cada 5 min hasta que regrese la red.
           if (esDeRed(err) && !(err.name === 'TimeoutError')) {
             d.error = 'Sin internet; se publica cuando vuelva'; d.siguiente = Date.now() + 5 * 60_000;
@@ -402,7 +507,7 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
     if (!c.activo || trabajando) return;
     trabajando = true;
     try {
-      if (bufferConfigurado()) await canalesBuffer().catch(() => {}); // saber qué redes tienes en Buffer (cada 30 min)
+      if (bufferConfigurado() && !bufferPausado()) await canalesBuffer().catch(() => {}); // saber qué redes tienes en Buffer (1 vez al día)
       // La PC estuvo apagada cuando terminó el directo: se da por terminado cuando ya era (5 min después de arrancar).
       if (s.enDirecto && !enVivo() && Date.now() - arranque > 5 * 60_000) {
         const fin = Math.max(candidatos.ultimaHora(), s.enDirecto.inicio);
@@ -419,6 +524,7 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
         const [ph, pm] = String(c.horaPlan).split(':').map(Number);
         if (ahora.getHours() * 60 + ahora.getMinutes() >= ph * 60 + (pm || 0) && s.ultimoPlan !== hoy() && !s.pendiente?.procesando) await planDelDia();
       } else if (yaEsHora && !enVivo() && !s.pendiente && s.ultimoDirecto !== hoy() && s.ultimoGancho !== hoy()) await ganchoDelDia();
+      await revisarPromociones();
       reacomodarSilencio();
       await publicarPendientes();
     } catch (e) {

@@ -1,12 +1,12 @@
-// Tono "crítico" para juegos que elijas (por ahora GTA VI): los videos se enfocan en fallos REALES del juego
-// —bugs, NPCs repetitivos, automatismos, malos controles, misiones simples— y también critican los logros
-// ("lo conseguí… pero fue demasiado fácil"), con sarcasmo duro, para generar polémica con fundamento.
-// Solo afecta a los videos (clips, resumen, gancho); el bot del chat sigue normal.
-// Se cambia en config.json → "tonoCritico": ["grand theft auto", "gta"]  (lista vacía = apagado).
-const PREDETERMINADO = ['grand theft auto', 'gta', 'gta5', 'gta6']; // cualquier GTA (V, VI, Online…), sin importar cómo lo nombre Twitch
+// Tono especial de los videos por juego (solo videos: clips, resumen, gancho; el bot del chat sigue normal).
+//  - "positivo" (predeterminado para cualquier GTA desde el 15 dic 2026): resalta lo que el juego hace bien
+//    —detalles del mundo, realismo, gráficos, persecuciones, misiones, logros— con entusiasmo y sin inventar.
+//  - "critico" (como estaba del 19 nov al 14 dic): fallos reales con fundamento y sarcasmo.
+// Se cambia en config.json → "tonoPositivo": ["grand theft auto", "gta"] y "tonoCritico": []  (lista vacía = apagado).
+// Si un juego está en las dos listas, gana el positivo.
+const GTA = ['grand theft auto', 'gta', 'gta5', 'gta6'];
 
-export function esCritico(juego, config = {}) {
-  const lista = Array.isArray(config.tonoCritico) ? config.tonoCritico : PREDETERMINADO;
+function coincide(juego, lista) {
   const j = String(juego ?? '').toLowerCase();
   return lista.some((p) => {
     const x = String(p ?? '').toLowerCase().trim();
@@ -15,6 +15,16 @@ export function esCritico(juego, config = {}) {
     return x.length <= 4 ? new RegExp(`(^|[^a-z0-9])${x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`).test(j) : j.includes(x);
   });
 }
+
+export function tonoDe(juego, config = {}) {
+  const positivo = Array.isArray(config.tonoPositivo) ? config.tonoPositivo : GTA;
+  const critico = Array.isArray(config.tonoCritico) ? config.tonoCritico : [];
+  if (coincide(juego, positivo)) return 'positivo';
+  if (coincide(juego, critico)) return 'critico';
+  return null;
+}
+export const esCritico = (juego, config = {}) => tonoDe(juego, config) === 'critico';
+export const esPositivo = (juego, config = {}) => tonoDe(juego, config) === 'positivo';
 
 // Ángulos de crítica: cada video debe atacar algo DISTINTO. Son categorías, no frases para copiar.
 export const ANGULOS = [
@@ -99,4 +109,72 @@ export function frasesGastadas(textos, { minimo = 2, juego = '' } = {}) {
   const final = [];
   for (const [f, c] of lista) if (!final.some(([g, d]) => d >= c && g.includes(f))) final.push([f, c]);
   return final.slice(0, 15).map(([f]) => f);
+}
+
+// ================= TONO POSITIVO =================
+// Ángulos para resaltar: cada video debe presumir algo DISTINTO. Son categorías, no frases para copiar.
+export const ANGULOS_POSITIVOS = [
+  'detalles del mundo (cosas pequeñas que casi nadie nota: letreros, objetos, reflejos, basura, tiendas)',
+  'ciudad viva (gente haciendo su vida, trafico, rutinas, ambiente de barrio)',
+  'reacciones de los NPCs (como responden a lo que haces)',
+  'realismo y fisica (choques, peso de los autos, agua, ropa, cuerpos)',
+  'graficos e iluminacion (atardeceres, lluvia, neon, sombras, vistas)',
+  'animaciones (gestos, como se mueven y se sientan los personajes)',
+  'conduccion y persecuciones (manejo, derrapes, escapes de la policia)',
+  'tiroteos y combate (coberturas, armas, jugadas)',
+  'misiones e historia (escenas, dialogos, giros, personajes)',
+  'Jason y Lucia (quimica, momentos entre los dos)',
+  'logros y jugadas (algo que salio perfecto, un escape, una victoria)',
+  'humor y momentos absurdos (lo chistoso que solo pasa en GTA)',
+  'libertad (lo que puedes hacer fuera de las misiones)',
+  'comparacion con juegos anteriores (lo que mejoro respecto a GTA V u otros)',
+];
+
+// Para calificar momentos (imágenes del directo).
+export const RUBRICA_POSITIVA =
+  'Este canal muestra LO MEJOR de este juego: lo valioso es lo que impresiona, sorprende o divierte. ' +
+  'Fijate en: ' + ANGULOS_POSITIVOS.join('; ') + '. ' +
+  '9-10 = algo espectacular (persecucion, choque, escape, jugada) o un detalle impresionante que casi nadie ha notado; 6-8 = accion bien lograda, una vista o detalle bonito, un momento chistoso o de historia fuerte; ' +
+  '4-5 = juego normal sin nada especial; 1-3 = menus, mapa, carga, caminar o paisaje sin nada que presumir. ' +
+  'En "que" describe EXACTAMENTE lo que se ve y que tiene de impresionante (objeto, personaje, momento), no una opinion generica.\n';
+
+// Para elegir los clips: lo que impresiona viene ANTES que el título.
+export const CRITERIO_POSITIVO =
+  'ESTE CANAL PRESUME LO MEJOR DE ESTE JUEGO. Buscas el detalle o momento mas impresionante de cada video, como alguien que lo esta disfrutando y quiere que otros lo vean.\n' +
+  'Para CADA candidato, antes de elegir, piensa en este orden:\n' +
+  '1) OBSERVACION: que se ve exactamente en los cuadros (que personaje u objeto, que pasa, en que segundo).\n' +
+  '2) FUNDAMENTO: por que eso esta bien hecho o sorprende: comparalo con la vida real, con otros juegos de mundo abierto o con GTA anteriores. Si no hay nada que presumir, ese candidato no sirve.\n' +
+  '3) ANGULO: a que categoria pertenece. Categorias: ' + ANGULOS_POSITIVOS.join('; ') + '.\n' +
+  'Elige los candidatos con lo mas ORIGINAL y llamativo. Prefiere angulos que NO se han usado en los videos recientes; si ya salio el mismo tipo de detalle, busca otro aunque sea mas sutil.\n' +
+  '- NO: menus, mapa, carga, caminar sin que pase nada, pantallas negras o borrosas.\n' +
+  '- Prohibido inventar: solo presume lo que DE VERDAD se ve. No afirmes cifras, datos de desarrollo ni declaraciones de nadie. No critiques el juego.\n' +
+  'Agrega a cada elegido en el JSON: "observacion" (1 frase), "fundamento" (1 frase) y "angulo" (la categoria).\n';
+
+// Para escribir gancho, títulos y descripciones.
+export const REGLAS_TEXTO_POSITIVO =
+  'TONO: muy positivo y con entusiasmo de alguien que lo esta disfrutando; que den ganas de ver el video y de jugarlo. Nada de criticas ni sarcasmo contra el juego.\n' +
+  '- El TITULO nombra el detalle o momento concreto de ESE video y por que esta chido (lo que se ve: el objeto, el personaje, la situacion). Nada de frases que sirvan para cualquier video.\n' +
+  '- No uses frases vacias como "todo esta bien", "muy bien", "increible", "epico" o "brutal" solas: lo positivo se nota en el detalle que destacas.\n' +
+  '- El GANCHO es una reaccion o pregunta corta sobre ese detalle, distinta del titulo.\n' +
+  '- La DESCRIPCION explica en 1 o 2 frases que tiene de bueno y termina con una pregunta concreta para que comenten (que detalle notaron, que harian ellos, cual les gusto mas), cambiando la pregunta en cada video.\n' +
+  '- Cada video debe sonar distinto: cambia la estructura (afirmacion, pregunta, comparacion, dato de lo que se ve), el inicio y las palabras.\n' +
+  '- Expresiones mexicanas si, sin groserias fuertes. Nunca inventes algo que no se vea.\n';
+
+// Para la revisión final del video ya armado.
+export const REVISION_POSITIVA =
+  '5) este canal presume lo mejor de este juego: el texto y el titulo deben ser positivos y lo que destacan debe VERSE en los cuadros; nada de criticas al juego; el titulo nombra ese detalle concreto (no una frase que sirva para cualquier video) y no repite frases ni estructuras de los videos ya publicados. ' +
+  'Si critica al juego, es generico o repetido, reescribelo positivo con el detalle concreto; rechaza el video solo si no hay nada que presumir.\n';
+
+// Para el video resumen del directo.
+export const RESUMEN_POSITIVO =
+  'Este canal presume lo mejor de este juego: el resumen junta lo mas impresionante del directo en UNA idea del dia (lo que mas sorprendio o lo mejor logrado de lo que se vio), ' +
+  'con titulo y gancho positivos, con entusiasmo y especificos sobre esos momentos, distintos de los videos anteriores. Nada de criticas al juego; no inventes nada que no este en los datos. ';
+
+// Todo lo de un tono junto (para no repetir "si es crítico… si es positivo…" en cada lugar).
+export function textosDeTono(tono) {
+  if (tono === 'positivo') return { rubrica: RUBRICA_POSITIVA, criterio: CRITERIO_POSITIVO, reglas: REGLAS_TEXTO_POSITIVO, revision: REVISION_POSITIVA, resumen: RESUMEN_POSITIVO,
+    eleccion: 'En los de este juego, prefiere los detalles y momentos mas impresionantes y originales, y descarta los que repiten algo que ya salio. ' };
+  if (tono === 'critico') return { rubrica: RUBRICA_CRITICA, criterio: CRITERIO_CRITICO, reglas: REGLAS_TEXTO_CRITICO, revision: REVISION_CRITICA, resumen: RESUMEN_CRITICO,
+    eleccion: 'En los de critica, prefiere los hallazgos mas originales y con mejor fundamento, y descarta los que repiten una critica que ya salio. ' };
+  return null;
 }

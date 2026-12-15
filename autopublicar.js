@@ -188,6 +188,18 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
   const vaAYoutube = (e) => (e.redes ?? []).includes('youtube') || (e.destinos.youtube && e.destinos.youtube.estado !== 'cancelado');
   const sinEmpezarPlan = (e) => !e.manual && !e.promo && Object.values(e.destinos).every((d) => d.estado === 'pendiente' && !d.intentos);
 
+  // Si cambia el tono de un juego (por ejemplo, GTA de crítico a positivo), lo que ya estaba programado con el tono
+  // anterior y no ha empezado a salir se quita de la fila; si era de hoy, el plan del día se vuelve a armar.
+  function quitarTonoViejo() {
+    if (!candidatos.tonoNoVigente) return;
+    const quitar = s.cola.filter((e) => sinEmpezarPlan(e) && e.cuando > Date.now() - HORA && (() => { const it = bandeja().find((x) => x.id === e.itemId); return it && candidatos.tonoNoVigente(it); })());
+    if (!quitar.length) return;
+    s.cola = s.cola.filter((e) => !quitar.includes(e));
+    for (const e of quitar) { actualizar(e.itemId, { programado: null }); log(`🔄 "${e.titulo}" sale de la fila: se hizo con el tono anterior de su juego`); }
+    if (quitar.some((e) => diaDe(e.cuando) === hoy()) && cfg().planDiario) { s.ultimoPlan = null; s.replan = true; } // se vuelve a armar el plan de hoy (del historial)
+    guardar();
+  }
+
   // ---------- Promociones programadas (promociones.json) ----------
   // Hasta 3 días antes se baja el video y se pone en la fila a su hora. Si ese día ya hay 3 videos del plan,
   // el plan le cede su lugar (el más cercano a esa hora); si YouTube ya tiene sus 2, el plan deja YouTube.
@@ -254,7 +266,10 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
     const limite3 = diaDe(Date.now() - 3 * 24 * HORA);
     s.pool = (s.pool ?? []).filter((p) => p.dia >= limite3);
     const delPool = s.pool.filter((p) => p.dia < hoy());
-    const items = delPool.map((p) => ({ ...bandeja().find((x) => x.id === p.itemId), puntos: p.puntos })).filter((i) => i.id && !Object.values(i.publicado ?? {}).some(Boolean));
+    const todos = delPool.map((p) => ({ ...bandeja().find((x) => x.id === p.itemId), puntos: p.puntos })).filter((i) => i.id && !Object.values(i.publicado ?? {}).some(Boolean));
+    // Videos hechos con un tono que ya no es el de su juego (por ejemplo, crítica de GTA ahora que va positivo) no salen.
+    const items = todos.filter((i) => !candidatos.tonoNoVigente?.(i));
+    if (items.length < todos.length) log(`📅 Plan del día: ${todos.length - items.length} video(s) de ayer se quedan fuera porque se hicieron con el tono anterior de su juego`);
     // ¿Cuántos caben hoy? (por si ya hay algo programado para hoy, por ejemplo de antes de este cambio)
     const finHoy = aHoraDeHoy('23:59');
     const yaHoy = s.cola.filter((e) => !e.manual && e.cuando >= aHoraDeHoy('00:00') && e.cuando <= finHoy).length;
@@ -265,12 +280,13 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
     if (items.length) {
       log(`📅 Plan del día: Claude compara ${items.length} video(s) de los directos de ayer`);
       elegidos = await candidatos.elegirDelDia(items, caben);
-    } else if (s.ultimoDirecto !== ayer()) {
-      origen = 'del historial (ayer no hubo directo)';
-      log('📅 Plan del día: ayer no hubo directo; busco en el historial');
+    } else if (s.ultimoDirecto !== ayer() || todos.length || s.replan) {
+      origen = todos.length || s.replan ? 'del historial (los de ayer tenían el tono anterior)' : 'del historial (ayer no hubo directo)';
+      log(todos.length || s.replan ? '📅 Plan del día: los videos de ayer tenían el tono anterior; busco en el historial' : '📅 Plan del día: ayer no hubo directo; busco en el historial');
       elegidos = await candidatos.videosHistorial(caben);
     }
     s.pool = s.pool.filter((p) => p.dia >= hoy()); // lo de días anteriores ya se consideró
+    s.replan = false;
     guardar();
     if (!elegidos.length) { log('📅 Plan del día: no hay videos buenos para hoy'); return; }
     // Horarios: los fijos que todavía no pasan (si el plan corre tarde, salen menos ese día; si ya pasaron todos, uno en 5 min).
@@ -524,6 +540,7 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
         const [ph, pm] = String(c.horaPlan).split(':').map(Number);
         if (ahora.getHours() * 60 + ahora.getMinutes() >= ph * 60 + (pm || 0) && s.ultimoPlan !== hoy() && !s.pendiente?.procesando) await planDelDia();
       } else if (yaEsHora && !enVivo() && !s.pendiente && s.ultimoDirecto !== hoy() && s.ultimoGancho !== hoy()) await ganchoDelDia();
+      quitarTonoViejo();
       await revisarPromociones();
       reacomodarSilencio();
       await publicarPendientes();

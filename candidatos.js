@@ -12,7 +12,7 @@ import { recortar } from './promos.js';
 import { agregar, nuevoId, lista as bandeja, CARPETA_CLIPS } from './bandeja.js';
 import { preguntarClaude, claudeDisponible } from './claude.js';
 import { preguntarIA } from './ia.js';
-import { esCritico, CRITERIO_CRITICO, REGLAS_TEXTO_CRITICO, REVISION_CRITICA, frasesGastadas } from './tono.js';
+import { tonoDe, textosDeTono, frasesGastadas } from './tono.js';
 import { infoVideo } from './editor.js';
 import { log, marcar } from './estado.js';
 
@@ -122,9 +122,14 @@ export function crearCandidatos({ captura, leerConfig, datos, canalLogin = '', m
   const recientes = () => bandeja().filter((i) => i.tipo === 'clip' && (i.auto || Object.values(i.publicado ?? {}).some(Boolean))).slice(0, 25);
   const publicadosRecientes = () => recientes()
     .map((i) => `- "${i.gancho ?? ''}" / ${i.titulo ?? ''}${i.angulo ? ` [angulo: ${i.angulo}]` : ''}`).join('\n') || '(ninguno todavía)';
-  // Modo crítico: frases que ya se gastaron y ángulos usados en los últimos videos del mismo juego (para no repetir).
+  // Tono con el que se hizo un video (los de antes del 15 dic no lo guardaban: si tienen ángulo, eran de crítica).
+  const tonoGuardado = (i) => i.tono ?? (i.angulo ? 'critico' : 'normal');
+  // ¿Este video se hizo con un tono que ya no es el de su juego? (por ejemplo, crítica de GTA ahora que va positivo)
+  const tonoNoVigente = (i) => (tonoDe(i.juego, leerConfig()) ?? 'normal') !== tonoGuardado(i);
+  // Tono especial: frases que ya se gastaron y ángulos usados en los últimos videos del mismo juego y tono (para no repetir).
   function antiRepeticion(juego) {
-    const mismos = recientes().filter((i) => !juego || i.juego === juego);
+    const tono = tonoDe(juego ?? datos.actual().juego, leerConfig()) ?? 'normal';
+    const mismos = recientes().filter((i) => (!juego || i.juego === juego) && tonoGuardado(i) === tono);
     const gastadas = frasesGastadas(mismos.flatMap((i) => [i.gancho, i.titulo]), { juego });
     const angulos = [...new Set(mismos.slice(0, 8).map((i) => i.angulo).filter(Boolean))];
     return (gastadas.length ? `FRASES GASTADAS (PROHIBIDO usarlas, ni parecidas): ${gastadas.map((f) => `"${f}"`).join(', ')}.\n` : '') +
@@ -171,7 +176,8 @@ export function crearCandidatos({ captura, leerConfig, datos, canalLogin = '', m
     };
   }
 
-  const critico = (juego) => esCritico(juego ?? datos.actual().juego, leerConfig());
+  // Textos del tono especial de este juego (positivo o crítico), o null si es un juego normal.
+  const especial = (juego) => textosDeTono(tonoDe(juego ?? datos.actual().juego, leerConfig()));
   const criterioNormal =
     'QUE HACE UN BUEN VIDEO CORTO (metroidvania en PS5, para gente que NO conoce el canal):\n' +
     '- SI: jefe vencido (mejor si costo muchos intentos), muerte epica o absurda, habilidad o arma nueva, secreto o cuarto escondido, escape por un pelo, algo chistoso o sorprendente, una zona visualmente impresionante con accion.\n' +
@@ -182,7 +188,7 @@ export function crearCandidatos({ captura, leerConfig, datos, canalLogin = '', m
     `Escribes en espanol mexicano natural, en primera persona como el streamer (Juan, canal ${canalLogin || 'juangates'}). Juego: ${juego}.\n` +
     'Para cada video escribe: "gancho" (frase escrita ENCIMA del video en los primeros segundos, max 32 caracteres, sin hashtags ni emojis, pregunta o reaccion), ' +
     '"titulo" (max 60), "tituloShorts" (max 85, con el nombre del juego, sin hashtags), "tiktok" (descripcion con 4 a 6 hashtags, max 180), "x" (texto para X, max 200, sin links).\n' +
-    (critico(juego) ? REGLAS_TEXTO_CRITICO + antiRepeticion(juego) : '') +
+    (especial(juego) ? especial(juego).reglas + antiRepeticion(juego) : '') +
     `VIDEOS QUE YA PUBLICASTE (no repitas sus frases ni su estructura; varia el estilo):\n${publicadosRecientes()}\n`;
 
   // ---------- Selección: Claude elige los mejores ----------
@@ -205,7 +211,7 @@ export function crearCandidatos({ captura, leerConfig, datos, canalLogin = '', m
     const prompt =
       'Eres el editor de videos cortos (TikTok y YouTube Shorts) del canal de un streamer mexicano de PS5.\n' +
       `${contexto}\n\nAbre con la herramienta Read CADA imagen de esta carpeta (son hojas de cuadros de cada video candidato) y miralas con calma antes de decidir:\n${lineas.join('\n')}\n\n` +
-      (critico(validas[0]?.juego) ? CRITERIO_CRITICO : criterioNormal) + reglasTextos(validas[0]?.juego ?? datos.actual().juego) +
+      (especial(validas[0]?.juego)?.criterio ?? criterioNormal) + reglasTextos(validas[0]?.juego ?? datos.actual().juego) +
       `\nElige los ${cuantos} MEJORES candidatos (y hasta 2 de respaldo, por si alguno falla), del mejor al peor. ` +
       'Para cada uno decide el recorte: "inicio" y "fin" en segundos dentro de ese video, para que dure entre 15 y 50 s, empiece justo antes de la accion y termine poco despues (no cortes el final de la pelea o la caida).\n' +
       'Responde SOLO con un JSON: {"elegidos":[{"codigo":"C3","inicio":8,"fin":44,"porque":"...","gancho":"...","titulo":"...","tituloShorts":"...","tiktok":"...","x":"..."}]}';
@@ -261,7 +267,7 @@ export function crearCandidatos({ captura, leerConfig, datos, canalLogin = '', m
         'Eres el revisor final antes de publicar un video corto en TikTok y YouTube Shorts del canal de un streamer mexicano de PS5.\n' +
         'Abre con Read la imagen video.jpg (4 cuadros del video vertical ya terminado, con su texto encima) y revisa:\n' +
         '1) que el texto escrito encima y el titulo tengan logica con lo que se ve; 2) que no se repita con videos anteriores; 3) que el video no sea puro menu, mapa, carga o pantalla negra; 4) que el texto se lea bien.\n' +
-        (critico(juegoRevision) ? REVISION_CRITICA + REGLAS_TEXTO_CRITICO + antiRepeticion(juegoRevision) : '') +
+        (especial(juegoRevision) ? especial(juegoRevision).revision + especial(juegoRevision).reglas + antiRepeticion(juegoRevision) : '') +
         `Lo que se cree que pasa: ${que || '(sin dato)'}\nTextos: ${JSON.stringify({ gancho: textos.gancho, titulo: textos.titulo, tituloShorts: textos.tituloShorts, tiktok: textos.tiktok, x: textos.x })}\n` +
         `Videos ya publicados:\n${publicadosRecientes()}\n\n` +
         'Responde SOLO con un JSON: {"publicar": true} si esta bien; {"publicar": true, "corregir": {"gancho":"...","titulo":"...","tituloShorts":"...","tiktok":"...","x":"..."}} si solo hay que mejorar textos (pon solo los que cambian); o {"publicar": false, "motivo": "..."} si el video no sirve.';
@@ -301,6 +307,7 @@ export function crearCandidatos({ captura, leerConfig, datos, canalLogin = '', m
         id, tipo: 'clip', auto, motivo, puntos: e.opcion.puntos ?? 8, gancho: textos.gancho, juego: e.opcion.juego,
         titulo: textos.titulo, textoTikTok: textos.tiktok, tituloShorts: textos.tituloShorts, textoX: textos.x, porque: e.porque,
         ...(e.angulo ? { angulo: String(e.angulo).slice(0, 80) } : {}),
+        tono: tonoDe(e.opcion.juego, leerConfig()) ?? 'normal',
         archivos: { horizontal: `${id}/horizontal.mp4`, vertical: `${id}/vertical.mp4`, portada: `${id}/portada.jpg` },
       });
     } catch (err) {
@@ -438,13 +445,13 @@ export function crearCandidatos({ captura, leerConfig, datos, canalLogin = '', m
       } catch { /* sin imagen no se puede comparar */ }
     }
     if (conCodigo.length <= 1) return sinClaude();
-    const critico = conCodigo.some((x) => esCritico(x.item.juego, leerConfig()));
+    const eleccion = [...new Set(conCodigo.map((x) => textosDeTono(tonoDe(x.item.juego, leerConfig()))?.eleccion).filter(Boolean))].join('');
     const prompt =
       'Eres el editor del canal de un streamer mexicano de PS5. Estos son los videos cortos YA ARMADOS de sus directos de ayer; hoy solo salen los mejores.\n' +
       `Abre con Read cada imagen y compara:\n${lineas.join('\n')}\n\n` +
       `Elige como maximo ${cuantos}, ordenados del MEJOR al peor (los 2 primeros salen tambien en YouTube, donde solo caben 2 al dia). ` +
       'Criterio: que enganchen en el primer segundo a gente que NO conoce el canal, que el texto cuadre con lo que se ve, y VARIEDAD (no dos del mismo tipo de momento ni del mismo angulo). Maximo un resumen. ' +
-      (critico ? 'En los de critica, prefiere los hallazgos mas originales y con mejor fundamento, y descarta los que repiten una critica que ya salio. ' : '') +
+      eleccion +
       'Si un video es flojo, mejor no lo elijas (puedes elegir menos).\n' +
       'Responde SOLO con un JSON: {"elegidos":["V3","V1"],"porque":"una frase"}';
     try {
@@ -496,6 +503,7 @@ export function crearCandidatos({ captura, leerConfig, datos, canalLogin = '', m
     videoGancho,
     elegirDelDia,
     videosHistorial,
+    tonoNoVigente,
     ultimaHora: () => Math.max(0, ...indice.items.map((x) => x.hora)),
     sesion: () => indice.sesion,
     cuantos: () => indice.items.length,

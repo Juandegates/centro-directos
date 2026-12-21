@@ -214,7 +214,8 @@ export function crearCandidatos({ captura, leerConfig, datos, canalLogin = '', m
       (especial(validas[0]?.juego)?.criterio ?? criterioNormal) + reglasTextos(validas[0]?.juego ?? datos.actual().juego) +
       `\nElige los ${cuantos} MEJORES candidatos (y hasta 2 de respaldo, por si alguno falla), del mejor al peor. ` +
       'Para cada uno decide el recorte: "inicio" y "fin" en segundos dentro de ese video, para que dure entre 15 y 50 s, empiece justo antes de la accion y termine poco despues (no cortes el final de la pelea o la caida).\n' +
-      'Responde SOLO con un JSON: {"elegidos":[{"codigo":"C3","inicio":8,"fin":44,"porque":"...","gancho":"...","titulo":"...","tituloShorts":"...","tiktok":"...","x":"..."}]}';
+      // Con tono especial, el ejemplo lleva observación, fundamento y ángulo (si no, Claude los omite y no se evita repetir temas).
+      `Responde SOLO con un JSON: {"elegidos":[{"codigo":"C3","inicio":8,"fin":44,"porque":"...",${especial(validas[0]?.juego) ? '"observacion":"...","fundamento":"...","angulo":"...",' : ''}"gancho":"...","titulo":"...","tituloShorts":"...","tiktok":"...","x":"..."}]}`;
     try {
       const r = await preguntarClaude({ prompt, carpeta, config });
       const vistos = new Set();

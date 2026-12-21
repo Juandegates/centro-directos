@@ -112,68 +112,76 @@ export function frasesGastadas(textos, { minimo = 2, juego = '' } = {}) {
 }
 
 // ================= TONO POSITIVO =================
-// Ángulos para resaltar: cada video debe presumir algo DISTINTO. Son categorías, no frases para copiar.
+// Lo que le importa a un jugador de GTA, de MÁS a MENOS importante. Cada video debe presumir algo DISTINTO.
+// Son categorías, no frases para copiar. Lo "bonito" (luces, gráficos, animaciones) queda al final: solo de relleno.
 export const ANGULOS_POSITIVOS = [
-  'detalles del mundo (cosas pequeñas que casi nadie nota: letreros, objetos, reflejos, basura, tiendas)',
-  'ciudad viva (gente haciendo su vida, trafico, rutinas, ambiente de barrio)',
-  'reacciones de los NPCs (como responden a lo que haces)',
-  'realismo y fisica (choques, peso de los autos, agua, ropa, cuerpos)',
-  'graficos e iluminacion (atardeceres, lluvia, neon, sombras, vistas)',
-  'animaciones (gestos, como se mueven y se sientan los personajes)',
-  'conduccion y persecuciones (manejo, derrapes, escapes de la policia)',
-  'tiroteos y combate (coberturas, armas, jugadas)',
-  'misiones e historia (escenas, dialogos, giros, personajes)',
-  'Jason y Lucia (quimica, momentos entre los dos)',
-  'logros y jugadas (algo que salio perfecto, un escape, una victoria)',
-  'humor y momentos absurdos (lo chistoso que solo pasa en GTA)',
-  'libertad (lo que puedes hacer fuera de las misiones)',
-  'comparacion con juegos anteriores (lo que mejoro respecto a GTA V u otros)',
+  'atracos y robos (el plan, la entrada, el botin, la huida, el dinero ganado)',
+  'coches (uno nuevo, raro o deportivo, tunearlo en el taller, carreras)',
+  'coleccionables y secretos (tarjetas y otros coleccionables, easter eggs, lugares escondidos)',
+  'persecuciones y estrellas de busqueda (escapar con varias estrellas, perder a la tira)',
+  'misiones e historia (mision superada, giros, escenas fuertes de Jason y Lucia)',
+  'armas, dinero y propiedades (arma nueva, compras grandes, depa o negocio nuevo)',
+  'caos y acrobacias (saltos, choques espectaculares, jugadas que la gente comparte)',
+  'comparacion con GTA V (algo que antes no se podia o que mejoro)',
+  'detalles del mundo y ciudad viva (solo si no hay nada de lo anterior)',
+  'graficos, iluminacion y animaciones (solo si no hay nada de lo anterior)',
 ];
+
+// Avisos de la pantalla que dicen que pasó algo importante (se leen en la imagen grande).
+const AVISOS_PANTALLA =
+  'Lee los avisos y textos de la pantalla: "mision superada"/"mission passed", cantidades de dinero ($), estrellas de busqueda arriba a la derecha, ' +
+  'nombre de un vehiculo o arma nuevos, "coleccionable"/"tarjeta" encontrados, marcadores de objetivo, temporizadores de golpe o de huida. ';
 
 // Para calificar momentos (imágenes del directo).
 export const RUBRICA_POSITIVA =
-  'Este canal muestra LO MEJOR de este juego: lo valioso es lo que impresiona, sorprende o divierte. ' +
-  'Fijate en: ' + ANGULOS_POSITIVOS.join('; ') + '. ' +
-  '9-10 = algo espectacular (persecucion, choque, escape, jugada) o un detalle impresionante que casi nadie ha notado; 6-8 = accion bien lograda, una vista o detalle bonito, un momento chistoso o de historia fuerte; ' +
-  '4-5 = juego normal sin nada especial; 1-3 = menus, mapa, carga, caminar o paisaje sin nada que presumir. ' +
-  'En "que" describe EXACTAMENTE lo que se ve y que tiene de impresionante (objeto, personaje, momento), no una opinion generica.\n';
+  'Este canal muestra LO MEJOR de este juego para los fans de GTA. ' + AVISOS_PANTALLA +
+  'Lo que mas vale, en orden: ' + ANGULOS_POSITIVOS.join('; ') + '. ' +
+  '9-10 = un atraco o robo en accion (entrada, botin, huida), escape con varias estrellas, mision superada, coche nuevo o raro, coleccionable o secreto encontrado, un choque o salto espectacular; ' +
+  '6-8 = persecucion, tiroteo, carrera, compra grande, escena fuerte de historia, algo chistoso; ' +
+  '4-5 = manejar o caminar con algo de ambiente, una vista o detalle bonito sin accion; 1-3 = menus, mapa, carga o pantallas sin nada. ' +
+  'Un robo o atraco NUNCA vale menos que una vista bonita. ' +
+  'En "que" describe EXACTAMENTE lo que pasa con datos concretos (que se robo, cuanto dinero, cuantas estrellas, que coche o arma, que mision), no una opinion generica.\n';
 
 // Para elegir los clips: lo que impresiona viene ANTES que el título.
 export const CRITERIO_POSITIVO =
-  'ESTE CANAL PRESUME LO MEJOR DE ESTE JUEGO. Buscas el detalle o momento mas impresionante de cada video, como alguien que lo esta disfrutando y quiere que otros lo vean.\n' +
+  'ESTE CANAL PRESUME LO MEJOR DE ESTE JUEGO PARA LOS FANS DE GTA. Buscas en cada video lo que un jugador de GTA querria ver y compartir.\n' +
+  AVISOS_PANTALLA + '\n' +
   'Para CADA candidato, antes de elegir, piensa en este orden:\n' +
-  '1) OBSERVACION: que se ve exactamente en los cuadros (que personaje u objeto, que pasa, en que segundo).\n' +
-  '2) FUNDAMENTO: por que eso esta bien hecho o sorprende: comparalo con la vida real, con otros juegos de mundo abierto o con GTA anteriores. Si no hay nada que presumir, ese candidato no sirve.\n' +
-  '3) ANGULO: a que categoria pertenece. Categorias: ' + ANGULOS_POSITIVOS.join('; ') + '.\n' +
-  'Elige los candidatos con lo mas ORIGINAL y llamativo. Prefiere angulos que NO se han usado en los videos recientes; si ya salio el mismo tipo de detalle, busca otro aunque sea mas sutil.\n' +
+  '1) OBSERVACION: que pasa exactamente en los cuadros, con datos concretos (que se robo, cuanto dinero, cuantas estrellas, que coche, que mision, en que segundo).\n' +
+  '2) FUNDAMENTO: por que eso le interesa a un fan de GTA (es un golpe, es un coche nuevo, nadie lo habia encontrado, en GTA V no se podia...). Si no hay nada que presumir, ese candidato no sirve.\n' +
+  '3) ANGULO: a que categoria pertenece. Categorias, de MAS a MENOS importante: ' + ANGULOS_POSITIVOS.join('; ') + '.\n' +
+  'PRIORIDAD: si hay un atraco, un coche, un coleccionable, una persecucion o una mision, eligelo ANTES que cualquier video de graficos, luces o animaciones. Lo bonito solo si no hay nada mas.\n' +
+  'Entre los de la misma prioridad, prefiere angulos que NO se han usado en los videos recientes.\n' +
   '- NO: menus, mapa, carga, caminar sin que pase nada, pantallas negras o borrosas.\n' +
-  '- Prohibido inventar: solo presume lo que DE VERDAD se ve. No afirmes cifras, datos de desarrollo ni declaraciones de nadie. No critiques el juego.\n' +
-  'Agrega a cada elegido en el JSON: "observacion" (1 frase), "fundamento" (1 frase) y "angulo" (la categoria).\n';
+  '- Prohibido inventar: solo presume lo que DE VERDAD se ve. No inventes cantidades, nombres de coches ni misiones que no se lean en pantalla. No critiques el juego.\n' +
+  'Agrega a cada elegido en el JSON: "observacion" (1 frase), "fundamento" (1 frase) y "angulo" (la categoria, copiada de la lista).\n';
 
 // Para escribir gancho, títulos y descripciones.
 export const REGLAS_TEXTO_POSITIVO =
-  'TONO: muy positivo y con entusiasmo de alguien que lo esta disfrutando; que den ganas de ver el video y de jugarlo. Nada de criticas ni sarcasmo contra el juego.\n' +
-  '- El TITULO nombra el detalle o momento concreto de ESE video y por que esta chido (lo que se ve: el objeto, el personaje, la situacion). Nada de frases que sirvan para cualquier video.\n' +
-  '- No uses frases vacias como "todo esta bien", "muy bien", "increible", "epico" o "brutal" solas: lo positivo se nota en el detalle que destacas.\n' +
-  '- El GANCHO es una reaccion o pregunta corta sobre ese detalle, distinta del titulo.\n' +
-  '- La DESCRIPCION explica en 1 o 2 frases que tiene de bueno y termina con una pregunta concreta para que comenten (que detalle notaron, que harian ellos, cual les gusto mas), cambiando la pregunta en cada video.\n' +
-  '- Cada video debe sonar distinto: cambia la estructura (afirmacion, pregunta, comparacion, dato de lo que se ve), el inicio y las palabras.\n' +
-  '- Expresiones mexicanas si, sin groserias fuertes. Nunca inventes algo que no se vea.\n';
+  'TONO: muy positivo, como un fan de GTA que se esta divirtiendo y quiere presumirlo; que den ganas de ver el video y de jugarlo. Nada de criticas ni sarcasmo contra el juego.\n' +
+  '- El TITULO dice el DATO concreto que le importa a un jugador: el golpe y el botin, el coche, las estrellas, la mision, el coleccionable o secreto. Ejemplo de estructura (NO copies las palabras): accion + dato + resultado.\n' +
+  '- Usa el lenguaje de la comunidad de GTA cuando aplique: golpe, botin, la tira, estrellas, tunear, mision superada, coleccionable, easter egg.\n' +
+  '- PROHIBIDO usar solas palabras vacias como "epico", "loco", "alucinante", "increible", "brutal", "una pasada", "todo esta bien" o "muy bien": lo positivo se nota en el dato concreto.\n' +
+  '- El GANCHO es una reaccion o pregunta corta sobre ese momento, distinta del titulo.\n' +
+  '- La DESCRIPCION explica en 1 o 2 frases que paso y por que esta chido para un fan, y termina con una pregunta concreta para que comenten (como lo harian ellos, que coche usarian, si ya lo encontraron), distinta en cada video.\n' +
+  '- Cada video debe sonar distinto: cambia la estructura (afirmacion, pregunta, comparacion con GTA V, dato), el inicio y las palabras.\n' +
+  '- Expresiones mexicanas si, sin groserias fuertes. Nunca inventes cantidades, nombres ni algo que no se vea.\n';
 
 // Para la revisión final del video ya armado.
 export const REVISION_POSITIVA =
-  '5) este canal presume lo mejor de este juego: el texto y el titulo deben ser positivos y lo que destacan debe VERSE en los cuadros; nada de criticas al juego; el titulo nombra ese detalle concreto (no una frase que sirva para cualquier video) y no repite frases ni estructuras de los videos ya publicados. ' +
-  'Si critica al juego, es generico o repetido, reescribelo positivo con el detalle concreto; rechaza el video solo si no hay nada que presumir.\n';
+  '5) este canal presume lo mejor de este juego para los fans de GTA: el texto y el titulo deben ser positivos, decir el dato concreto (golpe, botin, coche, estrellas, mision, coleccionable) y lo que destacan debe VERSE en los cuadros; ' +
+  'nada de criticas al juego ni palabras vacias solas ("epico", "loco", "alucinante", "increible", "brutal"); no repite frases ni estructuras de los videos ya publicados. ' +
+  'Si es generico, vago, critica al juego o repite, reescribelo con el dato concreto; rechaza el video solo si no hay nada que presumir.\n';
 
 // Para el video resumen del directo.
 export const RESUMEN_POSITIVO =
-  'Este canal presume lo mejor de este juego: el resumen junta lo mas impresionante del directo en UNA idea del dia (lo que mas sorprendio o lo mejor logrado de lo que se vio), ' +
-  'con titulo y gancho positivos, con entusiasmo y especificos sobre esos momentos, distintos de los videos anteriores. Nada de criticas al juego; no inventes nada que no este en los datos. ';
+  'Este canal presume lo mejor de este juego para los fans de GTA: el resumen junta lo mas fuerte del directo (atracos, coches, persecuciones, misiones, coleccionables) en UNA idea del dia, ' +
+  'con titulo y gancho positivos y con el dato concreto (que se robo, que coche, que mision), distintos de los videos anteriores. Sin palabras vacias solas ("epico", "loco", "alucinante"); nada de criticas al juego; no inventes nada que no este en los datos. ';
 
 // Todo lo de un tono junto (para no repetir "si es crítico… si es positivo…" en cada lugar).
 export function textosDeTono(tono) {
   if (tono === 'positivo') return { rubrica: RUBRICA_POSITIVA, criterio: CRITERIO_POSITIVO, reglas: REGLAS_TEXTO_POSITIVO, revision: REVISION_POSITIVA, resumen: RESUMEN_POSITIVO,
-    eleccion: 'En los de este juego, prefiere los detalles y momentos mas impresionantes y originales, y descarta los que repiten algo que ya salio. ' };
+    eleccion: 'En los de GTA, primero atracos, coches, coleccionables y secretos, persecuciones y misiones; los de graficos o luces solo si no hay nada de eso. Descarta los que repiten algo que ya salio o tienen textos vagos. ' };
   if (tono === 'critico') return { rubrica: RUBRICA_CRITICA, criterio: CRITERIO_CRITICO, reglas: REGLAS_TEXTO_CRITICO, revision: REVISION_CRITICA, resumen: RESUMEN_CRITICO,
     eleccion: 'En los de critica, prefiere los hallazgos mas originales y con mejor fundamento, y descarta los que repiten una critica que ya salio. ' };
   return null;

@@ -349,7 +349,7 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
       let tocado = false;
       for (const [destino, d] of Object.entries(e.destinos)) {
         if (d.recuperado) continue; // se recupera una sola vez (si vuelve a fallar, ya no es por la red)
-        const porRed = RED.test(d.error ?? '') || LIMITE_YT.test(d.error ?? '') || /Sin internet|No pude comprobar en Buffer|Tardó demasiado|Buffer tardó|Media upload has failed/i.test(d.error ?? '');
+        const porRed = RED.test(d.error ?? '') || LIMITE_YT.test(d.error ?? '') || /Sin internet|No pude comprobar en Buffer|Tardó demasiado|Buffer tardó|Media upload has failed|not available on the Free plan|Notify Me/i.test(d.error ?? '');
         if (d.estado === 'error' && porRed && !LIMITE_BUFFER.test(d.error ?? '')) { Object.assign(d, { estado: 'pendiente', intentos: 0, siguiente: 0 }); d.recuperado = true; tocado = true; }
         // Buffer: si quedó "dudoso" y tiene su número de post, se vuelve a confirmar (no se reenvía).
         else if (d.estado === 'dudoso' && d.info?.id && d.info?.canal) { Object.assign(d, { estado: 'enviado', confirmado: false, hora: Date.now() - 9 * 60_000 }); d.recuperado = true; tocado = true; }
@@ -429,7 +429,7 @@ export function crearAutopublicar({ leerConfig, candidatos, resumen, avisar, url
         if (d.intentos >= 3) { d.estado = 'error'; continue; }
         // Buffer en pausa por su límite de uso: se espera sin gastar intentos. Si la pausa pasa de 12 h después
         // de la hora del video, en esa red ya no sale (sería un video viejo que rompe el máximo del día).
-        if ((destino === 'tiktok' || destino === 'youtube' || esDeBuffer(destino)) && bufferPausado()) {
+        if (esDeBuffer(destino) && bufferPausado()) {
           if (bufferPausado() - e.cuando > 12 * HORA) {
             d.estado = 'cancelado'; d.error = 'Buffer en pausa por su límite de uso; salió en las demás redes';
             log(`⏭️ ${NOMBRES[destino]}: "${item.titulo}" se queda fuera (Buffer en pausa por su límite de uso)`);

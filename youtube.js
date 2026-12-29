@@ -49,9 +49,13 @@ async function pedirToken(params) {
 
 export const canjearCodigo = (code) => pedirToken({ grant_type: 'authorization_code', code, redirect_uri: URL_CALLBACK });
 
-async function api(ruta, { metodo = 'GET', cuerpo, unidades = 1 } = {}) {
+async function asegurarToken() {
   if (!tokens) throw new Error('No hay sesión de YouTube');
   if (!tokens.vence || Date.now() > tokens.vence) await pedirToken({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token });
+}
+
+async function api(ruta, { metodo = 'GET', cuerpo, unidades = 1 } = {}) {
+  await asegurarToken();
   gastar(unidades);
   const res = await fetch(API + ruta, {
     method: metodo,
@@ -161,6 +165,47 @@ export async function enviarChat(chatId, texto) {
 }
 
 // Al terminar: título, descripción (con capítulos) y etiquetas del directo guardado en YouTube.
+// ---------- Subir Shorts directo (sin Buffer) ----------
+// Desde el 2 nov 2026 YouTube ya no deja en privado los videos que suben apps sin verificar (como la del Centro),
+// y las subidas tienen su propia cuota: 100 al día. Buffer gratis dejó de publicar solo en YouTube (dic 2026).
+const SUBIR = 'https://www.googleapis.com/upload/youtube/v3/videos';
+const limpio = (t, max) => String(t ?? '').replace(/[<>]/g, '').trim().slice(0, max);
+async function errorDe(res, paso) {
+  const d = await res.json().catch(() => null);
+  const motivo = d?.error?.errors?.[0]?.reason ?? '';
+  // Límite diario de subidas del canal o de la cuota: el Centro lo trata igual que el límite de 2 al día (espera su turno).
+  const limite = /uploadLimitExceeded|quotaExceeded|rateLimitExceeded/i.test(motivo) ? ' (daily posting limit)' : '';
+  const e = new Error(`YouTube (${paso}) → ${res.status} ${motivo}: ${d?.error?.message ?? ''}${limite}`);
+  e.status = res.status; e.motivo = motivo;
+  return e;
+}
+export async function subirShort({ archivo, titulo, descripcion, etiquetas = [] }) {
+  await asegurarToken();
+  const datos = readFileSync(archivo);
+  const meta = {
+    snippet: { title: limpio(titulo, 100) || 'Short', description: limpio(descripcion, 4900), tags: etiquetas.map((t) => limpio(t, 30)).filter(Boolean).slice(0, 10), categoryId: '20', defaultLanguage: 'es', defaultAudioLanguage: 'es' },
+    status: { privacyStatus: 'public', selfDeclaredMadeForKids: false, embeddable: true },
+    // Desde el 16 nov 2026 hay que decir explícitamente que no hay producto pagado.
+    paidProductPlacementDetails: { hasPaidProductPlacement: false },
+  };
+  const iniciar = (partes, cuerpo) => fetch(`${SUBIR}?uploadType=resumable&part=${partes}&notifySubscribers=true`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${tokens.access_token}`, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': 'video/mp4', 'X-Upload-Content-Length': String(datos.length) },
+    body: JSON.stringify(cuerpo),
+    signal: AbortSignal.timeout(30_000),
+  });
+  let res = await iniciar('snippet,status,paidProductPlacementDetails', meta);
+  if (res.status === 400) { const { paidProductPlacementDetails, ...sinPagado } = meta; res = await iniciar('snippet,status', sinPagado); }
+  if (!res.ok) throw await errorDe(res, 'iniciar subida');
+  const destino = res.headers.get('location');
+  if (!destino) throw new Error('YouTube no dio la dirección para subir el video');
+  const sube = await fetch(destino, { method: 'PUT', headers: { 'Content-Type': 'video/mp4' }, body: datos, signal: AbortSignal.timeout(10 * 60_000) });
+  if (!sube.ok) throw await errorDe(sube, 'subir video');
+  const d = await sube.json().catch(() => null);
+  if (!d?.id) throw new Error('YouTube no regresó el número del video');
+  return { id: d.id, url: `https://www.youtube.com/shorts/${d.id}` };
+}
+
 export async function actualizarVideo({ id, titulo, descripcion, etiquetas = [] }) {
   await api('videos?part=snippet', {
     metodo: 'PUT',

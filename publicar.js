@@ -11,6 +11,7 @@ import { correrFfmpeg } from './herramientas.js';
 import { infoVideo } from './editor.js';
 import { log } from './estado.js';
 import { conHorario } from './horario.js';
+import * as yt from './youtube.js';
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 const valor = (k) => {
@@ -129,7 +130,9 @@ export function textoDe(destino, item, config) {
 // Se revisa antes de crear cada post: si un intento anterior sí llegó a Buffer (aunque la respuesta se perdió
 // por un corte de internet), se usa ese en lugar de crear otro. Así un video nunca sale dos veces.
 const SERVICIO_DE = { tiktok: 'tiktok', youtube: 'youtube', x: 'twitter' };
-export const esDeBuffer = (destino) => destino === 'tiktok' || destino === 'youtube' || (destino === 'x' && xPorBuffer());
+// YouTube Shorts se sube directo con tu sesión de YouTube del Centro (Buffer gratis ya no publica solo en YouTube).
+export const youtubeDirecto = () => yt.configurado() && yt.tieneSesion();
+export const esDeBuffer = (destino) => destino === 'tiktok' || (destino === 'youtube' && !youtubeDirecto()) || (destino === 'x' && xPorBuffer());
 export async function buscarPostBuffer(destino, item, config) {
   await canalesBuffer();
   const canal = canalDe(SERVICIO_DE[destino], config);
@@ -331,7 +334,8 @@ export const NOMBRES = { tiktok: 'TikTok', youtube: 'YouTube Shorts', facebook: 
 export function destinosListos(config) {
   const quiero = { tiktok: true, youtube: true, facebook: true, instagram: true, x: true, ...(config.autoPublicar?.destinos ?? {}) };
   return DESTINOS.filter((d) => quiero[d] && (
-    (d === 'tiktok' || d === 'youtube') ? bufferConfigurado()
+    d === 'tiktok' ? bufferConfigurado()
+      : d === 'youtube' ? youtubeDirecto() || bufferConfigurado()
       : d === 'facebook' ? metaListo()
         : d === 'instagram' ? metaListo() && Boolean(meta?.igId)
           : xPorBuffer() || uploadPostConfigurado()));
@@ -351,10 +355,14 @@ export async function publicarEn(destino, item, { config, carpetaClips }) {
   const vertical = join(carpetaClips, item.archivos.vertical);
   if (!existsSync(vertical)) throw new Error('El video ya no existe en la PC');
   const archivo = destino === 'facebook' ? await versionFacebook(config, vertical) : vertical;
-  const url = destino === 'facebook' ? null : enlacePublico(archivo, 72);
+  const url = destino === 'facebook' || (destino === 'youtube' && youtubeDirecto()) ? null : enlacePublico(archivo, 72);
   // Al final de la descripción: tu horario de directos, para que quien vea el video sepa cuándo encontrarte en vivo.
   const texto = textoDe(destino, item, config);
   if (destino === 'tiktok') return { ...(await publicarBuffer('tiktok', { url, texto }, config)), pendiente: true };
+  if (destino === 'youtube' && youtubeDirecto()) {
+    const etiquetas = [...new Set((texto.match(/#[\p{L}\p{N}_]+/gu) ?? []).map((h) => h.slice(1)))];
+    return yt.subirShort({ archivo, titulo: item.tituloShorts ?? item.titulo, descripcion: texto, etiquetas });
+  }
   if (destino === 'youtube') return { ...(await publicarBuffer('youtube', { url, texto, titulo: item.tituloShorts ?? item.titulo }, config)), pendiente: true };
   if (destino === 'facebook') return reelFacebook({ archivo, texto });
   if (destino === 'instagram') return reelInstagram({ url, texto, archivo });

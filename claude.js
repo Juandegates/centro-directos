@@ -75,7 +75,9 @@ export async function preguntarClaude({ prompt, carpeta, config, minutos = 12 })
   try { r = JSON.parse(salida.slice(salida.indexOf('{'), salida.lastIndexOf('}') + 1)); } catch { throw new Error('Claude no devolvió una respuesta legible: ' + salida.slice(0, 300)); }
   if (r.is_error || r.subtype && r.subtype !== 'success') {
     const msg = (r.errors ?? []).join(' ') || r.result || r.subtype;
-    if (/limit|usage|rate/i.test(String(msg))) marcar('claude', 'aviso', 'Claude llegó a su límite de uso por ahora', String(msg).slice(0, 300));
+    // Sesión vencida ("reached its time limit and cannot be renewed") no es límite de uso: hay que renovar la llave.
+    if (/authenticate|cannot be renewed|auth login|setup-token|OAUTH_TOKEN/i.test(String(msg))) marcar('claude', 'error', 'La sesión de Claude venció: en la PC corre "claude setup-token" y pon la llave en claves.txt como CLAUDE_CODE_OAUTH_TOKEN', String(msg).slice(0, 300));
+    else if (/limit|usage|rate/i.test(String(msg))) marcar('claude', 'aviso', 'Claude llegó a su límite de uso por ahora', String(msg).slice(0, 300));
     throw new Error('Claude no terminó: ' + String(msg).slice(0, 300));
   }
   const texto = String(r.result ?? '');

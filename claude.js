@@ -26,9 +26,10 @@ function rutaClaude(config) {
 
 export const claudeDisponible = (config) => Boolean(rutaClaude(config));
 
-function correr(exe, args, prompt, { carpeta, ms }) {
+function correr(exe, args, prompt, { carpeta, ms, sinLlave = false }) {
   return new Promise((ok, mal) => {
     const env = { ...process.env };
+    if (sinLlave) delete env.CLAUDE_CODE_OAUTH_TOKEN; // usar la sesión iniciada con "claude auth login"
     delete env.ANTHROPIC_API_KEY; // que use tu plan Max, nunca una clave de API con cobro
     delete env.ANTHROPIC_AUTH_TOKEN;
     const esCmd = /\.(cmd|bat)$/i.test(exe);
@@ -73,6 +74,13 @@ export async function preguntarClaude({ prompt, carpeta, config, minutos = 12 })
   }
   let r;
   try { r = JSON.parse(salida.slice(salida.indexOf('{'), salida.lastIndexOf('}') + 1)); } catch { throw new Error('Claude no devolvió una respuesta legible: ' + salida.slice(0, 300)); }
+  // Llave rechazada (por ejemplo, una CLAUDE_CODE_OAUTH_TOKEN mal copiada o guardada en Windows): se intenta una vez
+  // con la sesión normal de "claude auth login", sin la llave.
+  if (r.is_error && process.env.CLAUDE_CODE_OAUTH_TOKEN && /401|Invalid bearer token|authenticate/i.test(String((r.errors ?? []).join(' ') || r.result || ''))) {
+    log('⚠️ Claude rechazó la llave CLAUDE_CODE_OAUTH_TOKEN; pruebo con tu sesión de "claude auth login"', { nivel: 'aviso' });
+    const otra = await correr(exe, config.claude?.argumentos ?? completos, prompt, { carpeta, ms: minutos * 60_000, sinLlave: true });
+    try { r = JSON.parse(otra.slice(otra.indexOf('{'), otra.lastIndexOf('}') + 1)); } catch { throw new Error('Claude no devolvió una respuesta legible: ' + otra.slice(0, 300)); }
+  }
   if (r.is_error || r.subtype && r.subtype !== 'success') {
     const msg = (r.errors ?? []).join(' ') || r.result || r.subtype;
     // Sesión vencida ("reached its time limit and cannot be renewed") no es límite de uso: hay que renovar la llave.
